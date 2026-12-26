@@ -1,5 +1,6 @@
 import { sql } from '@aihot/backend/db';
 import { placesOf, countryLabel, observationStatus } from './geography.ts';
+import {recruitmentInsights} from './insights.ts';
 import type {Posting} from '../types.ts';
 interface JobRow {company:string;url:string;details:Posting;first_seen:Date;last_seen:Date;baseline:boolean;missing_since:Date|null;evidence_hash:string;company_url:string;official_url:string|null;career_url:string|null;last_error:string|null}
 export interface Filters { q?:string;company?:string;country?:string;region?:string;status?:'observed'|'uncertain'|'expired'|'stale'|'unconfirmed'|'all';offset?:number;companiesOffset?:number;companiesLimit?:number }
@@ -36,7 +37,7 @@ export async function readJobs({q='',company='',country='',region='',status='obs
   const companiesPage=companiesAll.slice(companiesOffset,companiesLimit===undefined?companiesAll.length:companiesOffset+companiesLimit);
   const companiesNextOffset=companiesLimit!==undefined&&companiesOffset+companiesPage.length<companiesAll.length?companiesOffset+companiesPage.length:null;
   return {jobs:jobs.slice(offset,offset+50),total:jobs.length,offset,nextOffset:offset+50<jobs.length?offset+50:null,sources,lastRun:runs.last_run,lastRunId:runs.last_run_id,
-    summary:{...counts,total:all.length,coveredCompanies:sources.filter(s=>s.last_success).length,catalogCompanies:sources.length,countries:[...countries.values()].sort((a,b)=>b.count-a.count),regions:[...regions.values()].sort((a,b)=>b.count-a.count),companiesTotal:companiesAll.length,companiesNextOffset,companies:companiesPage,asOf:new Date(now).toISOString()},
+    summary:{...counts,total:all.length,coveredCompanies:sources.filter(s=>s.last_success).length,catalogCompanies:sources.length,countries:[...countries.values()].sort((a,b)=>b.count-a.count),regions:[...regions.values()].sort((a,b)=>b.count-a.count),companiesTotal:companiesAll.length,companiesNextOffset,companies:companiesPage,asOf:new Date(now).toISOString(),...(!q&&!company&&!country&&!region&&offset===0?{insights:recruitmentInsights(all,new Date(now))}:{})},
     notice:'岗位表示最近在官方来源观察到；首次发现不等于发布日期，首次导入为存量。超过7天未核验、已过有效期、官方明确下线或未再出现的岗位不计入近期岗位。已失效包括明确的有效期届满或官方下线，后者不推断下线日期。地点未注明则保留未知，不按企业总部推断；一岗可覆盖多地。申请前以官方原文为准。'};
 }
 /** 单岗位详情：按 recruitment_jobs 主键（company,url）定位；source 不在 14 天窗口或不存在都按 not found 处理。 */
