@@ -4,7 +4,7 @@ import { board, careerLinks, embeddedBoard, hash, parseApi, parseHtml, publicUrl
 import type { Source, Snapshot, Posting } from "../types.ts";
 import { readFeishu } from "./feishu-browser.ts";
 import { readMoka } from "./moka-browser.ts";
-import {reconcileFeishuAliases} from "./identity.ts";
+import {reconcileFeishuAliases,reconcileZhiyeAliases} from "./identity.ts";
 import { CAREER_SEEDS, CAREER_BOARD_SEEDS } from "../seeds.ts";
 
 const WORLD = "https://www.aiman.world";
@@ -143,7 +143,7 @@ export async function readSnapshot(source: Source): Promise<Snapshot> {
       const raw = r.text(); const data = JSON.parse(raw);
       if (data?.Code !== 200 || !Array.isArray(data.Data) || !Number.isInteger(data.Count) || data.Count < 0) throw new Error("invalid zhiye response");
       if (total === null) total = data.Count; else if (total !== data.Count) throw new Error("zhiye total changed; incomplete snapshot");
-      jobs.push(...parseApi("zhiye", data, source.career_url)); hashes.push(hash(raw));
+      jobs.push(...parseApi("zhiye", data, new URL(source.endpoint).origin)); hashes.push(hash(raw));
       if (jobs.length >= total!) { const uniqueJobs = unique(jobs); if (uniqueJobs.length !== total) throw new Error("duplicate zhiye page"); return { jobs: uniqueJobs, complete: true, hash: hash(hashes.join(":")) }; }
       if (data.Data.length < 50) throw new Error("incomplete zhiye page");
     }
@@ -160,7 +160,7 @@ export async function readSnapshot(source: Source): Promise<Snapshot> {
 }
 export async function applySnapshot(source: Source, snapshot: Snapshot) {
   await sql.begin(async tx => {
-    const now=new Date();await reconcileFeishuAliases(tx,source,snapshot.jobs.map(j=>({url:j.url,lastSeen:now})),"system:recruitment");
+    const now=new Date();const incoming=snapshot.jobs.map(j=>({url:j.url,lastSeen:now}));await reconcileFeishuAliases(tx,source,incoming,"system:recruitment");await reconcileZhiyeAliases(tx,source,incoming,"system:recruitment");
     for (const job of snapshot.jobs) await tx`
       INSERT INTO recruitment_jobs (company,url,details,baseline,evidence_hash)
       VALUES (${source.company},${job.url},${tx.json({ ...job })},${source.last_success === null},${snapshot.hash})

@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {test,after} from 'node:test';
+import {sql,closeDb} from '@aihot/backend/db';
+import {applySnapshot} from '../backend/pipeline.ts';
+import {canonicalZhiyeUrl} from '../backend/identity.ts';
+import {recordZhiyeWithdrawals} from '../backend/withdrawal.ts';
+import {exportRecruitment,importRecruitment} from '../backend/transfer.ts';
+import {readJobs} from '../backend/publication.ts';
+import type {Source,Posting} from '../types.ts';
+after(closeDb);
+const company='Beisen Fixture',id='08e33d4a-4440-4a0e-8213-17a4162ee212';
+const old='https://robot.example/campus/detail?jobAdId='+id;
+const current='https://fixture.zhiye.com/campus/detail?jobAdId='+id;
+const second='https://robot.example/social/detail?jobAdId='+id;
+const source:Source={company,company_url:'https://www.aiman.world/company/fixture',official_url:'https://robot.example',provider:'zhiye',career_url:'https://robot.example/join-us',endpoint:'https://fixture.zhiye.com/api/Jobad/GetJobAdPageList',evidence:{boardLink:'https://fixture.zhiye.com/'},last_success:null};
+const post=(url:string):Posting=>({url,title:'Engineer',location:null,department:null,employmentType:null,postedAt:null,validThrough:null});
+test('correct the verified ATS host without merging a different category or losing history; stop proof survives import',async()=>{
+ await sql`INSERT INTO recruitment_sources(company,company_url,official_url,career_url,provider,endpoint,status,evidence) VALUES(${company},'https://www.aiman.world/company/fixture','https://robot.example',${source.career_url},'zhiye',${source.endpoint},'ready',${sql.json(source.evidence as never)})`;
+ assert.equal(canonicalZhiyeUrl(source,old),current);
+ assert.notEqual(canonicalZhiyeUrl(source,second),current);
+ assert.equal(canonicalZhiyeUrl(source,'https://evil.example/campus/detail?jobAdId='+id),null);
+ await applySnapshot(source,{jobs:[post(old),post(second)],complete:true,hash:'a'.repeat(64)});
+ await sql`UPDATE recruitment_jobs SET first_seen=now()-interval '3 days',last_seen=now()-interval '2 days',missing_since=now()-interval '1 day' WHERE company=${company} AND url=${old}`;
+ const [before]=await sql`SELECT * FROM recruitment_jobs WHERE company=${company} AND url=${old}`;
+ const stale=JSON.parse(JSON.stringify(await exportRecruitment()));
+ const proof={company,oldUrl:old,url:current,id,endpoint:'https://fixture.zhiye.com/api/JobAd/GetJobAdInfo?jobAdId='+id,status:200,code:200,jobStatus:2,category:'2',sourceHash:'b'.repeat(64),at:new Date().toISOString(),lastSeen:before.last_seen.toISOString(),missingSince:before.missing_since.toISOString()};
+ await assert.rejects(recordZhiyeWithdrawals([{...proof,jobStatus:1}]),/invalid public Beisen/);
+ assert.deepEqual(await recordZhiyeWithdrawals([proof]),{applied:1,skipped:0,correctedLinks:1});
+ assert.deepEqual(await recordZhiyeWithdrawals([proof]),{applied:0,skipped:1,correctedLinks:0});
+ const after=await sql`SELECT * FROM recruitment_jobs WHERE company=${company}`;
+ assert.equal(after.length,2);const migrated=after.find(j=>j.url===current)!;assert.ok(migrated);assert.equal(migrated.first_seen.toISOString(),before.first_seen.toISOString());assert.equal(migrated.last_seen.toISOString(),before.last_seen.toISOString());assert.equal(migrated.details.url,current);assert.equal(migrated.details.validThrough,null);
+ assert.equal((await readJobs({company,status:'all'})).summary.expired,1);
+ const packet=JSON.parse(JSON.stringify(await exportRecruitment()));await importRecruitment(packet,'test');
+ stale.sources[0].catalog_seen_at=new Date(Date.now()+1000).toISOString();
+ await assert.rejects(importRecruitment(stale,'test'),/stale Zhiye URL migration/);
+ await applySnapshot({...source,last_success:new Date()},{jobs:[post(current)],complete:false,hash:'c'.repeat(64)});
+ assert.equal((await readJobs({company,status:'all'})).summary.expired,0);
+ assert.equal((await sql`SELECT * FROM recruitment_jobs WHERE company=${company}`).length,2);
+});
+
+
+test('an imported canonical ATS link migrates an existing legacy URL instead of adding a duplicate',async()=>{
+ const company='Beisen Import Fixture';const src={...source,company};
+ await sql`INSERT INTO recruitment_sources(company,company_url,official_url,career_url,provider,endpoint,status,evidence) VALUES(${company},'https://www.aiman.world/company/fixture','https://robot.example',${src.career_url},'zhiye',${src.endpoint},'ready',${sql.json(src.evidence as never)})`;
+ await applySnapshot(src,{jobs:[post(old)],complete:true,hash:'a'.repeat(64)});
+ const [before]=await sql`SELECT * FROM recruitment_jobs WHERE company=${company}`;
+ const all=JSON.parse(JSON.stringify(await exportRecruitment()));
+ const packet={...all,sources:all.sources.filter((s:Source)=>s.company===company),jobs:all.jobs.filter((j:{company:string})=>j.company===company)};
+ const checked=new Date(Date.now()+1000).toISOString();
+ packet.sources[0].catalog_seen_at=checked;
+ packet.jobs[0].url=current;packet.jobs[0].details.url=current;
+ packet.jobs[0].last_seen=checked;
+ await importRecruitment(packet,'test');
+ const rows=await sql`SELECT * FROM recruitment_jobs WHERE company=${company}`;
+ assert.equal(rows.length,1);assert.equal(rows[0].url,current);assert.equal(rows[0].details.url,current);assert.equal(rows[0].first_seen.toISOString(),before.first_seen.toISOString());
+});
