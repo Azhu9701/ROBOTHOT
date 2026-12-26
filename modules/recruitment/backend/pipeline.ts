@@ -82,7 +82,7 @@ export async function discoverSource(source: Source) {
   if(failed)throw failed;
   async function save(career:string,provider:string,endpoint:string){
     await sql.begin(async tx=>{
-      if(source.endpoint && source.endpoint!==endpoint)await tx`UPDATE recruitment_jobs SET missing_since=COALESCE(missing_since,now()) WHERE company=${source.company}`;
+      // A changed career entry may expose a different portal, not close previous roles.
       await tx`UPDATE recruitment_sources SET official_url=${official},career_url=${career},provider=${provider},endpoint=${endpoint},status='ready',discovered_at=now(),evidence=${tx.json(evidence)},last_error=NULL WHERE company=${source.company}`;
     });
   }
@@ -116,7 +116,10 @@ export async function readSnapshot(source: Source): Promise<Snapshot> {
       const raw=r.text();const data=JSON.parse(raw);const batch=parseApi('workday',data,base);
       if(total===null)total=data.total;else if(data.total!==0 && total!==data.total)throw new Error('Workday total changed; incomplete snapshot'); // Workday reports total only on its first page.
       jobs.push(...batch);hashes.push(hash(raw));
-      if(jobs.length===total){const uniqueJobs=unique(jobs);if(uniqueJobs.length!==total)throw new Error('duplicate Workday page');return {jobs:uniqueJobs,complete:true,hash:hash(hashes.join(':'))};}
+      if(jobs.length===total){const uniqueJobs=unique(jobs);if(uniqueJobs.length!==total)throw new Error('duplicate Workday page');
+        // Workday can report a search result cap of 2,000 while public facet counts are higher.
+        // Positive observations remain useful, but reaching the cap cannot prove absence.
+        return {jobs:uniqueJobs,complete:total!==2000,hash:hash(hashes.join(':'))};}
       if(!batch.length || jobs.length>total!)throw new Error('incomplete Workday page');
     }
     throw new Error('Workday page limit reached');
@@ -162,8 +165,11 @@ export async function applySnapshot(source: Source, snapshot: Snapshot) {
       INSERT INTO recruitment_jobs (company,url,details,baseline,evidence_hash)
       VALUES (${source.company},${job.url},${tx.json({ ...job })},${source.last_success === null},${snapshot.hash})
       ON CONFLICT (company,url) DO UPDATE SET details=EXCLUDED.details,last_seen=now(),missing_since=NULL,evidence_hash=EXCLUDED.evidence_hash`;
-    if (snapshot.complete) await tx`UPDATE recruitment_jobs SET missing_since=COALESCE(missing_since,now())
+    if (snapshot.complete && source.provider!=='feishu') await tx`UPDATE recruitment_jobs SET missing_since=COALESCE(missing_since,now())
       WHERE company=${source.company} AND NOT (url=ANY(${snapshot.jobs.map(j => j.url)}::text[]))`;
+    if (snapshot.complete && source.provider==='feishu' && snapshot.scope && snapshot.jobs.every(j=>j.url.startsWith(snapshot.scope!)))
+      await tx`UPDATE recruitment_jobs SET missing_since=COALESCE(missing_since,now()) WHERE company=${source.company}
+        AND left(url,length(${snapshot.scope}::text))=${snapshot.scope} AND NOT (url=ANY(${snapshot.jobs.map(j=>j.url)}::text[]))`;
     await tx`UPDATE recruitment_sources SET last_success=now(),attempted_at=now(),last_error=NULL WHERE company=${source.company}`;
     await tx`INSERT INTO recruitment_runs (company,outcome,job_count,complete,evidence_hash)
       VALUES (${source.company},'success',${snapshot.jobs.length},${snapshot.complete},${snapshot.hash})`;

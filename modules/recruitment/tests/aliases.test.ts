@@ -35,3 +35,16 @@ test('audited import migrates an official alias, replays safely and refuses olde
  assert.notEqual(feishuIdentity(old),feishuIdentity('https://robot.jobs.feishu.cn/index/position/124/detail'));assert.notEqual(feishuIdentity(old),feishuIdentity('https://other.jobs.feishu.cn/index/position/123/detail'));assert.equal(feishuIdentity('https://evil.example/index/position/123/detail'),null);
  assert.equal((await sql`SELECT * FROM audit_log WHERE action='recruitment.alias'`).length,2);
 });
+
+test('complete social portal never marks a different campus portal absent',async()=>{
+ const source=await seed('Portal Scope Fixture');
+ const campus='https://robot.jobs.feishu.cn/campus/position/124/detail';
+ const otherSocial='https://robot.jobs.feishu.cn/index/position/125/detail';
+ await applySnapshot(source,{jobs:[posting(campus),posting(otherSocial)],complete:false,hash:'a'.repeat(64)});
+ const scope='https://robot.jobs.feishu.cn/index/position/';
+ await applySnapshot({...source,last_success:new Date()},{jobs:[posting(old)],complete:true,scope,hash:'b'.repeat(64)});
+ const rows=await sql`SELECT url,missing_since FROM recruitment_jobs WHERE company=${source.company}`;
+ assert.equal(rows.find(j=>j.url===campus)?.missing_since,null);
+ assert.equal(rows.find(j=>j.url===old)?.missing_since,null);
+ assert.ok(rows.find(j=>j.url===otherSocial)?.missing_since);
+});

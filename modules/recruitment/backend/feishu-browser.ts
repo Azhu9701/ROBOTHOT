@@ -1,6 +1,6 @@
 import { config } from '@aihot/backend/config';
 import { assertPublicUrl } from '@aihot/backend/lib/url';
-import { hash,parseApi,unique,isFeishuHost } from './parse.ts';
+import { hash,parseApi,unique,isFeishuHost,feishuScope } from './parse.ts';
 import type { Source,Snapshot,Posting } from '../types.ts';
 
 // Mac-only public-page collection. No login, signatures, copied cookies or model calls.
@@ -37,7 +37,11 @@ export async function readFeishu(source:Source):Promise<Snapshot> {
     let packet=await nextPacket(0);const total=packet.count;const jobs:Posting[]=[];const hashes:string[]=[];
     for(let index=0;index<500;index++) {
       if(packet.count!==total)throw new Error('career total changed; incomplete snapshot');jobs.push(...packet.jobs);hashes.push(packet.hash);
-      const all=unique(jobs);if(all.length===total)return {jobs:all,complete:true,hash:hash(hashes.join(':'))};
+      const all=unique(jobs);if(all.length===total){
+        const scope=feishuScope(page.url());
+        if(!scope||!all.every(j=>j.url.startsWith(scope)))return {jobs:all,complete:false,hash:hash(hashes.join(':'))};
+        return {jobs:all,complete:true,scope,hash:hash(hashes.join(':'))};
+      }
       if(!packet.jobs.length||all.length>total)throw new Error('incomplete career page');
       const received=pages.length;await page.locator('[class*="pagination-next"]').first().click({timeout:10000});packet=await nextPacket(received);
     }

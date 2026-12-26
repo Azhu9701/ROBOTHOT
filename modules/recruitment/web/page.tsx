@@ -24,12 +24,12 @@ export default function Jobs() {
     <div className="my-6 rounded-xl border border-line p-4 text-sm text-ink-2">已登记 {data.sources.length} 家有机器人产品的企业 · {covered} 家成功采集 · 当前筛选 {data.total} 个岗位<br />最近运行：{time(data.lastRun)}</div>
     <Form method="get" className="mb-6 flex flex-wrap gap-3">
       <label className="flex-1 text-sm">岗位、企业或城市<input aria-label="搜索岗位、企业或城市" className="mt-1 block w-full rounded-lg border border-line bg-transparent p-3" name="q" defaultValue={query.q || ""} placeholder="例如：数采、杭州、宇树" /></label>
-      <label className="text-sm">观察状态<select name="status" defaultValue={query.status || "observed"} className="mt-1 block rounded-lg border border-line bg-transparent p-3"><option value="observed">近期观察到</option><option value="uncertain">待确认</option><option value="all">全部记录</option></select></label>
+      <label className="text-sm">观察状态<select name="status" defaultValue={query.status || "observed"} className="mt-1 block rounded-lg border border-line bg-transparent p-3"><option value="observed">近期观察到</option><option value="unconfirmed">待确认</option><option value="expired">已失效</option><option value="stale">超期未核验</option><option value="uncertain">全部非近期记录</option><option value="all">全部记录</option></select></label>
       <button className={`${buttonClass("primary", "lg")} self-end`} type="submit">查岗位</button>
     </Form>
     <div className="grid gap-4">
       {data.jobs.map(j => <article key={`${j.company}:${j.url}`} className="rounded-xl border border-line p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><a href={j.company_url} className="text-sm text-ink-3" target="_blank" rel="noreferrer">{j.company} ↗</a><h2 className="mt-1 text-lg font-semibold"><a href={j.url} target="_blank" rel="noreferrer">{j.details.title} ↗</a></h2></div><span className="rounded-full border border-line px-3 py-1 text-xs">{j.status === "observed" ? "近期观察到" : "待确认"}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><a href={j.company_url} className="text-sm text-ink-3" target="_blank" rel="noreferrer">{j.company} ↗</a><h2 className="mt-1 text-lg font-semibold"><a href={j.url} target="_blank" rel="noreferrer">{j.details.title} ↗</a></h2></div><span className="rounded-full border border-line px-3 py-1 text-xs">{j.status === "observed" ? "近期观察到" : j.status === "expired" ? "已失效" : j.status === "stale" ? "超期未核验" : "待确认"}</span></div>
         <p className="mt-3 text-sm text-ink-2">{[j.details.location || "地点未注明", j.details.department, j.details.employmentType].filter(Boolean).join(" · ")}</p>
         <p className="mt-3 text-xs leading-6 text-ink-3">首次发现：{time(j.first_seen)}{j.baseline ? "（首次导入存量）" : ""}<br />最近观察：{time(j.last_seen)} · 原文发布时间：{j.details.postedAt || "未注明"}</p>
         {j.last_error && <p className="mt-2 text-xs text-ink-3">本次来源检查未成功，申请前请核对原招聘页。</p>}

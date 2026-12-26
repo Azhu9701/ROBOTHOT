@@ -19,3 +19,13 @@ test('expiry, stale and missing do not count as recently observed, at one shared
   assert.equal(observationStatus({...job,details:{validThrough:'2026-10-26T12:00:00Z'}},now),'expired');
   assert.equal(observationStatus({...job,details:{validThrough:'2026-10-27'}},now),'observed');
 });
+
+test('explicit withdrawal is not a fabricated deadline; a newer positive observation wins',()=>{
+  const now=Date.parse('2026-12-26T12:00:00Z');
+  const job={last_seen:'2026-12-24T11:00:00Z',missing_since:'2026-12-25T11:00:00Z',details:{validThrough:null,withdrawal:{observedAt:'2026-12-26T11:00:00Z'}}};
+  assert.equal(observationStatus(job,now),'expired');
+  assert.equal(observationStatus({...job,missing_since:null,last_seen:'2026-12-26T11:15:00Z'},now),'observed');
+  assert.equal(observationStatus({...job,details:{validThrough:null}},now),'unconfirmed');
+  assert.equal(observationStatus({...job,details:{withdrawal:{observedAt:'2026-12-23T11:00:00Z'}}},now),'unconfirmed');
+  assert.equal(observationStatus({...job,details:{withdrawal:{observedAt:'2026-12-27T11:00:00Z'}}},now),'unconfirmed');
+});

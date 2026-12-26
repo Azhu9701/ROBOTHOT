@@ -133,3 +133,8 @@ test('Beisen portals resolve tenant endpoints, category detail routes and observ
  const unmapped=parseApi('zhiye',{Code:200,Count:1,Data:[{Id:'43387d4a-ff52-41f8-be00-1dcc1cbc0c82',JobAdName:'Sales',CategoryId:'1',LocNames:['某一未收录城市']}]},'https://dobot1.zhiye.com');
  assert.equal(unmapped[0].locations?.[0].raw,'某一未收录城市');assert.equal(unmapped[0].locations?.[0].country,null);
 });
+
+test('Feishu home links retain a non-default portal in job URLs',()=>{
+ const data={code:0,data:{count:1,job_post_list:[{id:'123',title:'Engineer'}]}};
+ assert.equal(parseApi('feishu',data,'https://robot.jobs.feishu.cn/campus/')[0].url,'https://robot.jobs.feishu.cn/campus/position/123/detail');
+});

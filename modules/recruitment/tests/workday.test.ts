@@ -24,3 +24,18 @@ test('Workday snapshots require every page and stable totals before declaring co
   await assert.rejects(readSnapshot(source),/total changed/);
  }finally{config.allowPrivateNetworkFetch=previous;server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
 });
+
+// Hitachi's public Workday list reports 2,000 results even when facet counts are larger.
+test('Workday capped results never declare a complete snapshot',async()=>{
+ const previous=config.allowPrivateNetworkFetch;config.allowPrivateNetworkFetch=true;
+ const server=createServer(async(req,res)=>{
+   let raw='';for await(const c of req)raw+=c;const {offset,limit}=JSON.parse(raw);
+   assert.equal(limit,20);res.setHeader('content-type','application/json');
+   res.end(JSON.stringify({total:offset?0:2000,facets:offset?[]:[{facetParameter:'timeType',values:[{id:'full',count:4182},{id:'part',count:88}]}],jobPostings:Array.from({length:20},(_,i)=>({title:'Engineer',externalPath:'/job/Test/Engineer_'+(offset+i),locationsText:'Test'}))}));
+ });
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+ const port=(server.address() as {port:number}).port;
+ const source={provider:'workday',career_url:'https://robot.example/careers',endpoint:`http://127.0.0.1:${port}/wday/cxs/robot/Careers/jobs`} as Source;
+ try{const d=await readSnapshot(source);assert.equal(d.jobs.length,2000);assert.equal(d.complete,false);}
+ finally{config.allowPrivateNetworkFetch=previous;server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+});

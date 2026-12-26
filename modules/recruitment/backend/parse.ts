@@ -7,6 +7,12 @@ import type { Place } from "./geography.ts";
 export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 // Official custom Feishu domains, verified through each company's linked career page.
 export const isFeishuHost = (host:string) => /^[\w-]+\.jobs\.feishu\.cn$/.test(host) || ['career.limxdynamics.com','careers.kinetixai.cn'].includes(host);
+/** A Feishu board's completeness is limited to one public portal, not the tenant. */
+export function feishuScope(raw:string):string|null {
+  try { const u=new URL(raw); const portal=u.pathname.split('/').filter(Boolean)[0]||'index';
+    return /^[\w-]+$/.test(portal)?u.origin+'/'+portal+'/position/':null;
+  } catch { return null; }
+}
 const text = (x: unknown): string | null => typeof x === "string" && x.trim() ? x.trim().slice(0, 500) : null;
 const MAX_DESCRIPTION = 20_000;
 const decodeHtml = (value: string): string => load(`<div id="__od_text">${value}</div>`)("#__od_text").text();
@@ -153,8 +159,8 @@ export function parseApi(provider: string, data: any, base: string): Posting[] {
         const country=countryCode(p.country?.name)||countryCode(p.country?.en_name)||(p.country?.country_code==='CN_1'?'CN':countryCode(p.country?.country_code));
         return {raw:text(p.city?.name||p.name),country,region:text(country==='US'?(p.state?.en_name||p.state?.name):p.state?.name),city:text(p.city?.name)};
       });
-      const prefix=new URL(base).pathname.match(/^\/([^/]+)\/position\//)?.[1]||'index';
-      const job=posting({title:v.title,url:new URL('/'+prefix+'/position/'+v.id+'/detail',base).href,location:(v.city_list||[]).map((p:any)=>p.name).filter(Boolean).join(' / '),employmentType:v.recruit_type?.name,datePosted:typeof v.publish_time==='number'?new Date(v.publish_time).toISOString():null,description:v.description,requirement:v.requirement},base);
+      const scope=feishuScope(base);if(!scope)throw new Error('invalid Feishu portal');
+      const job=posting({title:v.title,url:scope+v.id+'/detail',location:(v.city_list||[]).map((p:any)=>p.name).filter(Boolean).join(' / '),employmentType:v.recruit_type?.name,datePosted:typeof v.publish_time==='number'?new Date(v.publish_time).toISOString():null,description:v.description,requirement:v.requirement},base);
       return job&&{...job,...(locations.length?{locations}: {})};
     });
     if(jobs.some((j:Posting|null)=>!j))throw new Error('invalid public Feishu job');return unique(jobs as Posting[]);

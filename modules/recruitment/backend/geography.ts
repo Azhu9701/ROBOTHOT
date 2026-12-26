@@ -35,10 +35,14 @@ export function placesOf(details: { location?: string | null; locations?: Place[
   }
   return [...new Map(out.map(p=>[`${p.country}:${p.region}:${p.city}`,p])).values()];
 }
-export function observationStatus(job: { last_seen: string | Date; missing_since?: unknown; details:{validThrough?: string|null} }, now=Date.now()) {
+export function observationStatus(job: { last_seen: string | Date; missing_since?: unknown; details:{validThrough?: string|null;withdrawal?:{observedAt:string}} }, now=Date.now()) {
   const until=job.details.validThrough;
   const deadline=until ? Date.parse(until) + (/^\d{4}-\d\d-\d\d$/.test(until) ? 24*3600000 : 0) : NaN;
   if(Number.isFinite(deadline) && deadline<now)return 'expired' as const;
+  if(job.missing_since && job.details.withdrawal) {
+    const checked=Date.parse(job.details.withdrawal.observedAt);
+    if(Number.isFinite(checked) && checked>=new Date(job.last_seen).getTime() && checked<=now)return 'expired' as const;
+  }
   if(job.missing_since)return 'unconfirmed' as const;
   if(!Number.isFinite(new Date(job.last_seen).getTime()) || now-new Date(job.last_seen).getTime()>7*86400000)return 'stale' as const;
   return 'observed' as const;

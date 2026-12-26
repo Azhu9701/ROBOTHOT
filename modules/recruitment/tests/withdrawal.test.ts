@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { test,after } from 'node:test';
+import { sql,closeDb } from '@aihot/backend/db';
+import { readJobs } from '../backend/publication.ts';
+import { exportRecruitment,importRecruitment } from '../backend/transfer.ts';
+import { recordVerifiedWithdrawals } from '../backend/withdrawal.ts';
+import { applySnapshot } from '../backend/pipeline.ts';
+import type {Posting,Source} from '../types.ts';
+after(closeDb);
+
+test('explicit same-ID withdrawal survives export/import and old replay; reappearance clears it',async()=>{
+  const company='Withdrawal Fixture',url='https://withdrawal.jobs.feishu.cn/index/position/123/detail';
+  const source={company,provider:'feishu',endpoint:'https://withdrawal.jobs.feishu.cn/index',last_success:null} as Source;
+  await sql`INSERT INTO recruitment_sources(company,company_url,official_url,career_url,provider,endpoint,status) VALUES(${company},'https://www.aiman.world/company/fixture','https://robot.example',${source.endpoint},'feishu',${source.endpoint},'ready')`;
+  const job:Posting={url,title:'Engineer',location:null,department:null,employmentType:null,postedAt:null,validThrough:null};
+  await applySnapshot(source,{jobs:[job],complete:true,hash:'a'.repeat(64)});
+  await sql`UPDATE recruitment_jobs SET last_seen=now()-interval '2 days',first_seen=now()-interval '2 days',missing_since=now()-interval '1 day' WHERE company=${company}`;
+  const old=JSON.parse(JSON.stringify(await exportRecruitment()));
+  const [j]=old.jobs;
+  const record={company,url,id:'123',endpoint:'https://withdrawal.jobs.feishu.cn/api/v1/job/posts/123?portal_type=6&with_recommend=false',status:200,code:0,channel:0,sourceHash:'b'.repeat(64),at:new Date().toISOString(),lastSeen:j.last_seen,missingSince:j.missing_since};
+  await assert.rejects(recordVerifiedWithdrawals([{...record,status:403}]),/invalid public withdrawal evidence/);
+  assert.equal((await readJobs({company,status:'all'})).summary.unconfirmed,1);
+  assert.deepEqual(await recordVerifiedWithdrawals([record]),{applied:1,skipped:0});
+  assert.deepEqual(await recordVerifiedWithdrawals([record]),{applied:0,skipped:1});
+  const offline=JSON.parse(JSON.stringify(await exportRecruitment()));
+  assert.equal(offline.jobs[0].details.validThrough,null);
+  assert.equal(offline.jobs[0].last_seen,j.last_seen);
+  assert.equal((await readJobs({company,status:'expired'})).total,1);
+  await importRecruitment(offline,'test');await importRecruitment(old,'test');
+  assert.equal((await readJobs({company,status:'all'})).summary.expired,1);
+  const invalid=structuredClone(offline);invalid.jobs[0].details.withdrawal.sourceUrl='https://withdrawal.jobs.feishu.cn/index/position/124/detail';
+  await assert.rejects(importRecruitment(invalid,'test'),/invalid withdrawal evidence/);
+  await applySnapshot({...source,last_success:new Date()},{jobs:[job],complete:true,hash:'c'.repeat(64)});
+  const active=await readJobs({company,status:'all'});
+  assert.equal(active.summary.observed,1);assert.equal(active.jobs[0].details.withdrawal,undefined);
+  assert.deepEqual(await recordVerifiedWithdrawals([record]),{applied:0,skipped:1});
+});
